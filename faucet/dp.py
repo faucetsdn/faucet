@@ -1469,6 +1469,7 @@ class DP(Conf):
         Returns:
             changed (bool): True if DP configuration changed.
             cold_start (bool): True if cold start required.
+            timeouts_changed (bool): True if DP timeout configuration changed.
         """
         return (
             not self.ignore_subconf(
@@ -1497,7 +1498,19 @@ class DP(Conf):
                     "faucet_dp_mac",
                     "lacp_timeout",
                     "strict_packet_in_cookie",
+                    "timeout",
+                    "cache_update_guard_time",
+                    "learn_jitter",
+                    "idle_dst",
+                    "learn_ban_timeout",
                 ],
+            ),
+            (
+                self.timeout != new_dp.timeout
+                or self.cache_update_guard_time != new_dp.cache_update_guard_time
+                or self.learn_jitter != new_dp.learn_jitter
+                or self.learn_ban_timeout != new_dp.learn_ban_timeout
+                or self.idle_dst != new_dp.idle_dst
             ),
         )
 
@@ -1811,8 +1824,11 @@ class DP(Conf):
                 added_meters (set): Added meter numbers.
                 changed_meters (set): changed/added meter numbers.
                 dp_config_changed (bool): True if DP config changed.
+                dp_timeouts_changed (bool): True if DP timeout configuration changed.
         """
-        dp_config_changed, dp_cold_start = self._dp_config_changed(new_dp)
+        dp_config_changed, dp_cold_start, dp_timeouts_changed = self._dp_config_changed(
+            new_dp
+        )
         if (
             new_dp.stack
             and self.stack
@@ -1824,7 +1840,7 @@ class DP(Conf):
                 "DP config changed - requires cold start: %s" % self.conf_diff(new_dp)
             )
         else:
-            if dp_config_changed:
+            if dp_config_changed or dp_timeouts_changed:
                 logger.info("DP config changed: %s" % self.conf_diff(new_dp))
 
             changed_acls = self._get_acl_config_changes(logger, new_dp)
@@ -1874,6 +1890,7 @@ class DP(Conf):
                 added_meters,
                 changed_meters,
                 dp_config_changed,
+                dp_timeouts_changed,
             )
         # default cold start
         return (
@@ -1893,6 +1910,7 @@ class DP(Conf):
             set(),
             set(),
             set(),
+            False,
             False,
         )
 
