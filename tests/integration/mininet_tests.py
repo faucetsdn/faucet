@@ -10145,3 +10145,35 @@ class FaucetUntaggedChangeDPTimeoutsTest(FaucetUntaggedTest):
             self.verify_flows(
                 learn_timeout, learn_jitter, cache_update_guard_time, idle_dst
             )
+
+
+class FaucetUntaggedChangeLearnBanTimeoutTest(FaucetUntaggedTest):
+    CONFIG_GLOBAL = """
+vlans:
+    100:
+        description: "untagged"
+        max_hosts: 2
+"""
+
+    CONFIG = (
+        """
+        learn_ban_timeout: 1
+"""
+        + CONFIG_BOILER_UNTAGGED
+    )
+
+    def test_untagged(self):
+        self.ping_all()
+        conf = self._get_faucet_conf()
+        conf["dps"][self.DP_NAME]["learn_ban_timeout"] = 100
+        self.reload_conf(
+            conf,
+            self.faucet_config_path,
+            restart=True,
+            cold_start=False,
+            change_expected=True,
+        )
+        self.ping_all()
+        match = {"dl_vlan": "100"}
+        ban_flow = self.matching_flow_present(match, self._ETH_SRC_TABLE, actions=[])
+        self.assertEqual(ban_flow["hard_timeout"], 100)
