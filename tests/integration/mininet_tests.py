@@ -10079,3 +10079,101 @@ routers:
         second_host_connectivity_check()
         third_host_connectivity_check()
         fourth_host_connectivity_check()
+
+
+class FaucetUntaggedChangeDPTimeoutsTest(FaucetUntaggedTest):
+    CONFIG = CONFIG_BOILER_UNTAGGED
+
+    def configure_dp_timeouts(
+        self, conf, learn_timeout, learn_jitter, cache_update_guard_time, idle_dst
+    ):
+        conf["dps"][self.DP_NAME]["timeout"] = learn_timeout
+        conf["dps"][self.DP_NAME]["learn_jitter"] = learn_jitter
+        conf["dps"][self.DP_NAME]["cache_update_guard_time"] = cache_update_guard_time
+        conf["dps"][self.DP_NAME]["idle_dst"] = idle_dst
+
+    def verify_flows(
+        self, learn_timeout, learn_jitter, cache_update_guard_time, idle_dst
+    ):
+        for host in self.hosts_name_ordered():
+            for eth_field, table_id in (
+                ("dl_src", self._ETH_SRC_TABLE),
+                ("dl_dst", self._ETH_DST_TABLE),
+            ):
+                match = {eth_field: "%s" % host.MAC()}
+                flow = self.matching_flow_present(match, table_id)
+                if table_id == self._ETH_SRC_TABLE:
+                    self.assertEqual(flow["idle_timeout"], 0)
+                    self.assertLessEqual(
+                        flow["hard_timeout"],
+                        int(
+                            max(
+                                abs(learn_timeout + learn_jitter),
+                                cache_update_guard_time,
+                            )
+                        ),
+                    )
+                else:
+                    if idle_dst:
+                        self.assertLessEqual(
+                            flow["idle_timeout"],
+                            learn_timeout + learn_jitter + cache_update_guard_time,
+                        )
+                    else:
+                        self.assertEqual(flow["idle_timeout"], 0)
+                    self.assertEqual(flow["hard_timeout"], 0)
+
+    def test_untagged(self):
+        self.ping_all_when_learned()
+        conf = self._get_faucet_conf()
+        for learn_timeout, learn_jitter, cache_update_guard_time, idle_dst in [
+            (100, 1, 50, True),
+            (100, 1, 50, False),
+            (200, 50, 250, True),
+        ]:
+            self.configure_dp_timeouts(
+                conf, learn_timeout, learn_jitter, cache_update_guard_time, idle_dst
+            )
+            self.reload_conf(
+                conf,
+                self.faucet_config_path,
+                restart=True,
+                cold_start=False,
+                change_expected=True,
+            )
+            self.ping_all_when_learned()
+            self.verify_flows(
+                learn_timeout, learn_jitter, cache_update_guard_time, idle_dst
+            )
+
+
+class FaucetUntaggedChangeLearnBanTimeoutTest(FaucetUntaggedTest):
+    CONFIG_GLOBAL = """
+vlans:
+    100:
+        description: "untagged"
+        max_hosts: 2
+"""
+
+    CONFIG = (
+        """
+        learn_ban_timeout: 1
+"""
+        + CONFIG_BOILER_UNTAGGED
+    )
+
+    def test_untagged(self):
+        self.ping_all()
+        conf = self._get_faucet_conf()
+        conf["dps"][self.DP_NAME]["learn_ban_timeout"] = 100
+        self.reload_conf(
+            conf,
+            self.faucet_config_path,
+            restart=True,
+            cold_start=False,
+            change_expected=True,
+        )
+        self.ping_all()
+        match = {"dl_vlan": "100"}
+        ban_flow = self.matching_flow_present(match, self._ETH_SRC_TABLE, actions=[])
+        self.assertEqual(ban_flow["hard_timeout"], 100)
